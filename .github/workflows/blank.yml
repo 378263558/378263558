@@ -1,0 +1,84 @@
+name: Sync Latest Images Daily
+on:
+schedule:
+ 
+- cron: '0 0 * * *'
+jobs:
+sync-images:
+runs-on: ubuntu-latest
+steps:
+- name: Checkout code
+uses: actions/checkout@v4
+- name: Set up Docker Buildx
+uses: docker/setup-buildx-action@v3
+- name: Login to ACR
+uses: docker/login-action@v3
+with:
+registry: crpi-anf9nxnzbova2fji.cn-shenzhen.personal.cr.aliyuncs.com
+username: ${{ secrets.ACR_USERNAME }}
+password: ${{ secrets.ACR_PASSWORD }}
+- name: Install image-syncer and jq
+run: |
+curl -fsSL https://raw.githubusercontent.com/AliyunContainerService/image-syncer/master/install.sh | bash -s v1.3.0
+sudo mv image-syncer /usr/local/bin/
+sudo apt-get install -y jq
+- name: Get latest versions
+run: |
+Get k8s latest stable version
+ 
+K8S_LATEST=$(curl -s https://dl.k8s.io/release/stable.txt | cut -d'v' -f2)
+Get rancher latest stable version
+ 
+RANCHER_LATEST=$(curl -s https://api.github.com/repos/rancher/rancher/releases/latest | jq -r .tag_name | cut -d'v' -f2)
+Get sealos latest stable version
+ 
+SEALOS_LATEST=$(curl -s https://api.github.com/repos/labring/sealos/releases/latest | jq -r .tag_name | cut -d'v' -f2)
+echo "K8S_LATEST=$K8S_LATEST" >> $GITHUB_ENV
+echo "RANCHER_LATEST=$RANCHER_LATEST" >> $GITHUB_ENV
+echo "SEALOS_LATEST=$SEALOS_LATEST" >> $GITHUB_ENV
+- name: Create sync config
+run: |
+cat > sync-config.yaml << EOF
+registry:
+crpi-anf9nxnzbova2fji.cn-shenzhen.personal.cr.aliyuncs.com:
+username: ${{ secrets.ACR_USERNAME }}
+password: ${{ secrets.ACR_PASSWORD }}
+k8s.gcr.io: {}
+docker.io: {}
+rancher-mirror.rancher.cn: {}
+images:
+# Sync k8s latest stable version core components
+k8s.gcr.io/kube-apiserver:
+- crpi-anf9nxnzbova2fji.cn-shenzhen.personal.cr.aliyuncs.com/k8s6/k8s:v${{ env.K8S_LATEST }}
+k8s.gcr.io/kube-controller-manager:
+- crpi-anf9nxnzbova2fji.cn-shenzhen.personal.cr.aliyuncs.com/k8s6/k8s:v${{ env.K8S_LATEST }}
+k8s.gcr.io/kube-scheduler:
+- crpi-anf9nxnzbova2fji.cn-shenzhen.personal.cr.aliyuncs.com/k8s6/k8s:v${{ env.K8S_LATEST }}
+k8s.gcr.io/kube-proxy:
+- crpi-anf9nxnzbova2fji.cn-shenzhen.personal.cr.aliyuncs.com/k8s6/k8s:v${{ env.K8S_LATEST }}
+k8s.gcr.io/pause:
+- crpi-anf9nxnzbova2fji.cn-shenzhen.personal.cr.aliyuncs.com/k8s6/k8s:3.9
+k8s.gcr.io/coredns/coredns:
+- crpi-anf9nxnzbova2fji.cn-shenzhen.personal.cr.aliyuncs.com/k8s6/k8s:v1.10.1
+k8s.gcr.io/etcd:
+- crpi-anf9nxnzbova2fji.cn-shenzhen.personal.cr.aliyuncs.com/k8s6/k8s:3.5.10
+# Sync rancher latest stable version
+rancher-mirror.rancher.cn/rancher/rancher:
+- crpi-anf9nxnzbova2fji.cn-shenzhen.personal.cr.aliyuncs.com/rancher66/rancher:v${{ env.RANCHER_LATEST }}
+# Sync sealos latest stable version
+docker.io/labring/sealos:
+- crpi-anf9nxnzbova2fji.cn-shenzhen.personal.cr.aliyuncs.com/sealos666/sealos:v${{ env.SEALOS_LATEST }}
+# Sync image-syncer latest version
+docker.io/newbe36524/image-syncer:
+- crpi-anf9nxnzbova2fji.cn-shenzhen.personal.cr.aliyuncs.com/rancher66/image-syncer:latest
+EOF
+- name: Run image-syncer
+run: image-syncer --config sync-config.yaml --log-level info
+- name: Cleanup
+run: rm -f sync-config.yaml
+- name: Set ACR secrets in GitHub repo
+run: |
+gh secret set ACR_USERNAME -b"${{ secrets.ACR_USERNAME }}"
+gh secret set ACR_PASSWORD -b"${{ secrets.ACR_PASSWORD }}"
+env:
+GH_TOKEN: ${{ secrets.GH_TOKEN }}
